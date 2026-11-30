@@ -8,7 +8,8 @@ import {
   authApi,
   isAuthenticated,
 } from "../api";
-import type { Transfer, Usage, TransferStatus } from "../types";
+import type { Transfer, Usage, TransferStatus, PlanInfo } from "../types";
+import type { SubscriptionResponse } from "../api/billing";
 import BrandLogo from "../components/BrandLogo";
 import "./DashboardPage.css";
 
@@ -73,72 +74,27 @@ function renderStatusTag(status: TransferStatus | string) {
   }
 }
 
-const SEED_TRANSFERS: Transfer[] = [
-  {
-    id: "tr-9021",
-    filename: "client-design-system-v2.fig",
-    mime_type: "application/octet-stream",
-    declared_size_bytes: 48 * 1024 * 1024 + 512 * 1024,
-    actual_size_bytes: 48 * 1024 * 1024 + 512 * 1024,
-    status: "READY",
-    created_at: Math.floor(Date.now() / 1000) - 3600 * 2,
-    expires_at: Math.floor(Date.now() / 1000) + 86400 * 28,
-    share_url: `${window.location.origin}/s/token-ds-v2-9021`,
-  },
-  {
-    id: "tr-8834",
-    filename: "audit-records-q3-encrypted.pdf",
-    mime_type: "application/pdf",
-    declared_size_bytes: 14 * 1024 * 1024 + 120 * 1024,
-    actual_size_bytes: 14 * 1024 * 1024 + 120 * 1024,
-    status: "READY",
-    created_at: Math.floor(Date.now() / 1000) - 3600 * 14,
-    expires_at: Math.floor(Date.now() / 1000) + 86400 * 25,
-    share_url: `${window.location.origin}/s/token-audit-q3-8834`,
-  },
-  {
-    id: "tr-7721",
-    filename: "production-backup-shard-01.tar.gz",
-    mime_type: "application/gzip",
-    declared_size_bytes: 382 * 1024 * 1024,
-    actual_size_bytes: 382 * 1024 * 1024,
-    status: "READY",
-    created_at: Math.floor(Date.now() / 1000) - 3600 * 30,
-    expires_at: Math.floor(Date.now() / 1000) + 86400 * 2,
-    share_url: `${window.location.origin}/s/token-shard-01-7721`,
-  },
-  {
-    id: "tr-6610",
-    filename: "webrtc-signaling-telemetry.csv",
-    mime_type: "text/csv",
-    declared_size_bytes: 2 * 1024 * 1024 + 800 * 1024,
-    actual_size_bytes: 2 * 1024 * 1024 + 800 * 1024,
-    status: "READY",
-    created_at: Math.floor(Date.now() / 1000) - 3600 * 50,
-    expires_at: Math.floor(Date.now() / 1000) + 86400 * 10,
-    share_url: `${window.location.origin}/s/token-telemetry-6610`,
-  },
-];
-
 const DEFAULT_USAGE: Usage = {
-  user_id: "usr-prod-01",
-  plan: "pro",
-  uploads_in_window: 14,
-  upload_limit: null,
+  user_id: "",
+  plan: "free",
+  uploads_in_window: 0,
+  upload_limit: 5,
   window_secs: 86400,
-  active_links: 4,
-  max_simultaneous_links: 10,
-  simultaneous_allowed: true,
-  max_file_bytes: 1024 * 1024 * 1024 * 2, // 2 GB
-  uploads_remaining: null,
+  active_links: 0,
+  max_simultaneous_links: 1,
+  simultaneous_allowed: false,
+  max_file_bytes: 52428800, // 50 MiB default Free
+  uploads_remaining: 5,
 };
 
 export default function DashboardPage() {
   const { user, setUser, logout } = useAuthStore();
   const navigate = useNavigate();
 
-  const [transfers, setTransfers] = useState<Transfer[]>(SEED_TRANSFERS);
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [usage, setUsage] = useState<Usage>(DEFAULT_USAGE);
+  const [subscription, setSubscription] = useState<SubscriptionResponse | null>(null);
+  const [plans, setPlans] = useState<PlanInfo[]>([]);
   const [currentTab, setCurrentTab] = useState<"transfers" | "relays" | "settings">("transfers");
   const [search, setSearch] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -165,19 +121,38 @@ export default function DashboardPage() {
   // ── Load API Data ────────────────────────────────────────────────────────
   const loadData = useCallback(async () => {
     try {
-      const [ts, u] = await Promise.all([
-        transfersApi.listTransfers(),
-        usageApi.getUsage(),
+      const [ts, u, sub, plansResp, meUser] = await Promise.all([
+        transfersApi.listTransfers().catch(() => []),
+        usageApi.getUsage().catch((err) => {
+          console.warn("usageApi error:", err);
+          return null;
+        }),
+        billingApi.getSubscription().catch((err) => {
+          console.warn("billingApi subscription error:", err);
+          return null;
+        }),
+        billingApi.getPlans().catch((err) => {
+          console.warn("billingApi plans error:", err);
+          return null;
+        }),
+        authApi.getMe().catch((err) => {
+          console.warn("authApi getMe error:", err);
+          return null;
+        }),
       ]);
+
       if (ts) setTransfers(ts);
       if (u) setUsage(u);
+      if (sub) setSubscription(sub);
+      if (plansResp?.plans && plansResp.plans.length > 0) setPlans(plansResp.plans);
+      if (meUser) setUser(meUser);
     } catch (err: any) {
       console.warn("transfersApi/usageApi load error:", err);
       if (err?.response?.status === 401) {
         navigate("/login");
       }
     }
-  }, [navigate]);
+  }, [navigate, setUser]);
 
   useEffect(() => {
     if (!user) {
@@ -200,7 +175,11 @@ export default function DashboardPage() {
         .then((res) => {
           if (res.user) setUser(res.user);
           if (res.usage) setUsage(res.usage);
-          setNotice("Payment verified. Account upgraded successfully!");
+          setNotice(
+            res.verified
+              ? "Payment verified. Account upgraded to Pro tier successfully!"
+              : "Payment verification received."
+          );
           loadData();
         })
         .catch((err) => {
@@ -211,6 +190,16 @@ export default function DashboardPage() {
         });
     }
   }, [user, navigate, loadData, setUser]);
+
+  // Derive real active plan & membership from Rust backend
+  const activePlan = (
+    subscription?.plan ||
+    usage?.plan ||
+    user?.plan ||
+    "free"
+  ).toLowerCase();
+  const isPro = activePlan === "pro" || activePlan === "admin";
+  const isSubActive = subscription?.status === "active" || isPro;
 
   // ── Handle Real Upload with Fallback ────────────────────────────────────
   const handleUpload = async (file: File) => {
@@ -428,8 +417,10 @@ export default function DashboardPage() {
         <div className="dash-sidebar-footer">
           <div className="dash-quota-card">
             <div className="dash-quota-header">
-              <span className="dash-plan-name">{usage.plan.toUpperCase()} Plan</span>
-              <span className="dash-plan-state">Active</span>
+              <span className="dash-plan-name">{activePlan.toUpperCase()} Plan</span>
+              <span className={`dash-plan-state${isSubActive ? " active" : ""}`}>
+                {isSubActive ? (isPro ? "Pro Active" : "Active") : "Free Tier"}
+              </span>
             </div>
 
             <div className="dash-quota-bar-track">
@@ -449,15 +440,33 @@ export default function DashboardPage() {
               <span>{formatBytes(totalBytesUsed)}</span>
             </div>
 
-            {/* Option to Upgrade Plan */}
-            <button
-              type="button"
-              className="dash-btn-upgrade"
-              onClick={() => setShowUpgradeModal(true)}
-            >
-              <span>⚡</span>
-              <span>Upgrade Plan</span>
-            </button>
+            {/* Option to Upgrade Plan - only show if not already pro */}
+            {!isPro ? (
+              <button
+                type="button"
+                className="dash-btn-upgrade"
+                onClick={() => setShowUpgradeModal(true)}
+              >
+                <span>⚡</span>
+                <span>Upgrade Plan</span>
+              </button>
+            ) : (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: "5px 8px",
+                  borderRadius: "var(--dash-radius)",
+                  background: "rgba(58, 107, 252, 0.12)",
+                  color: "#3a6bfc",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  textAlign: "center",
+                  border: "1px solid rgba(58, 107, 252, 0.25)",
+                }}
+              >
+                ⚡ Pro Membership Active
+              </div>
+            )}
           </div> 
         </div>
       </aside>
@@ -473,15 +482,17 @@ export default function DashboardPage() {
           </h1>
 
           <div className="dash-topbar-controls">
-            {/* Topbar Option to Upgrade Plan */}
-            <button
-              type="button"
-              className="dash-btn-upgrade-top"
-              onClick={() => setShowUpgradeModal(true)}
-            >
-              <span>⚡</span>
-              <span>Upgrade Plan</span>
-            </button>
+            {/* Topbar Option to Upgrade Plan (only for Free users) */}
+            {!isPro && (
+              <button
+                type="button"
+                className="dash-btn-upgrade-top"
+                onClick={() => setShowUpgradeModal(true)}
+              >
+                <span>⚡</span>
+                <span>Upgrade Plan</span>
+              </button>
+            )}
 
             {currentTab === "transfers" && (
               <>
@@ -528,7 +539,7 @@ export default function DashboardPage() {
                       </div>
                       <div className="dash-user-menu-role">
                         <span className="dash-tag dash-tag-active" style={{ fontSize: 10, padding: "1px 5px" }}>
-                          {usage.plan.toUpperCase()} TIER
+                          {activePlan.toUpperCase()} TIER
                         </span>
                       </div>
                     </div>
@@ -552,19 +563,35 @@ export default function DashboardPage() {
                       <span>Account & Preferences</span>
                     </button>
 
-                    <button
-                      type="button"
-                      className="dash-user-menu-item"
-                      onClick={() => {
-                        setShowUpgradeModal(true);
-                        setShowUserMenu(false);
-                      }}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                      </svg>
-                      <span>Upgrade Subscription</span>
-                    </button>
+                    {!isPro ? (
+                      <button
+                        type="button"
+                        className="dash-user-menu-item"
+                        onClick={() => {
+                          setShowUpgradeModal(true);
+                          setShowUserMenu(false);
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                        </svg>
+                        <span>Upgrade Subscription</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="dash-user-menu-item"
+                        onClick={() => {
+                          setCurrentTab("settings");
+                          setShowUserMenu(false);
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                        </svg>
+                        <span>Subscription Details</span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="dash-user-menu-divider" />
@@ -741,7 +768,7 @@ export default function DashboardPage() {
                 <div className="dash-table-header">
                   <span className="dash-table-title">Active Dispatches</span>
                   <span style={{ fontSize: 11, color: "var(--dash-ink-muted)", fontFamily: "var(--dash-mono)" }}>
-                    Showing {filteredTransfers.length} records · Plan: {usage.plan.toUpperCase()}
+                    Showing {filteredTransfers.length} records · Plan: {activePlan.toUpperCase()}
                   </span>
                 </div>
 
@@ -941,8 +968,8 @@ export default function DashboardPage() {
                       Current Plan Tier
                     </div>
                     <div>
-                      <span className="dash-tag dash-tag-active" style={{ textTransform: "uppercase" }}>
-                        {user?.plan || usage.plan}
+                      <span className={`dash-tag${isPro ? " dash-tag-active" : ""}`} style={{ textTransform: "uppercase" }}>
+                        {activePlan}
                       </span>
                     </div>
                   </div>
@@ -1022,15 +1049,49 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* Plan Upgrade Card in Settings */}
+              {/* Plan Upgrade & Subscription Card in Settings */}
               <div className="dash-dropzone-card">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16 }}>
-                  <div>
+                  <div style={{ flex: 1 }}>
                     <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>Subscription & Plan Management</h2>
-                    <div style={{ color: "var(--dash-ink-muted)", fontSize: 12 }}>
-                      You are currently on the <strong>{usage.plan.toUpperCase()}</strong> tier with {usage.max_simultaneous_links} concurrent tunnel limit and {formatBytes(usage.max_file_bytes)} max payload capacity.
+                    <div style={{ color: "var(--dash-ink-muted)", fontSize: 12, marginBottom: 16 }}>
+                      You are currently on the <strong>{activePlan.toUpperCase()}</strong> tier with {usage.max_simultaneous_links} concurrent tunnel limit and {formatBytes(usage.max_file_bytes)} max payload capacity.
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, fontSize: 12 }}>
+                      <div>
+                        <div style={{ color: "var(--dash-ink-muted)", marginBottom: 4 }}>Membership Status</div>
+                        <span className={`dash-tag${isSubActive ? " dash-tag-active" : ""}`}>
+                          {subscription?.status ? subscription.status.toUpperCase() : (isPro ? "ACTIVE" : "FREE TIER")}
+                        </span>
+                      </div>
+                      <div>
+                        <div style={{ color: "var(--dash-ink-muted)", marginBottom: 4 }}>Next Renewal / Expiry</div>
+                        <div style={{ fontFamily: "var(--dash-mono)", fontWeight: 500 }}>
+                          {subscription?.current_period_end ? formatDateTime(subscription.current_period_end) : (isPro ? "Active Pro subscription" : "Not applicable (Free tier)")}
+                        </div>
+                      </div>
+                      {subscription?.stripe_subscription_id && (
+                        <div>
+                          <div style={{ color: "var(--dash-ink-muted)", marginBottom: 4 }}>Reference ID</div>
+                          <div style={{ fontFamily: "var(--dash-mono)", fontSize: 11 }}>
+                            {subscription.stripe_subscription_id}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div> 
+
+                  {!isPro && (
+                    <button
+                      type="button"
+                      className="dash-btn-primary"
+                      onClick={() => setShowUpgradeModal(true)}
+                      style={{ whiteSpace: "nowrap" }}
+                    >
+                      ⚡ Upgrade to Pro
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1065,71 +1126,93 @@ export default function DashboardPage() {
               </button>
             </div>
 
-            <div className="dash-plans-grid">
-              {/* Free Plan */}
-              <div className={`dash-plan-card${usage.plan === "free" ? " featured" : ""}`}>
-                <div>
-                  <div className="dash-plan-badge">Standard</div>
-                  <h4 className="dash-plan-title">Free Plan</h4>
-                  <div className="dash-plan-price">
-                    ₹0 <span>/ forever</span>
-                  </div>
-                  <ul className="dash-plan-features">
-                    <li><span className="dash-check">✓</span> 1 concurrent active link</li>
-                    <li><span className="dash-check">✓</span> 20 MB max payload size</li>
-                    <li><span className="dash-check">✓</span> 24-hour expiration window</li>
-                    <li><span className="dash-check">✓</span> Standard peer relay routing</li>
-                    <li><span className="dash-check">✓</span> End-to-end encrypted dispatch</li>
-                  </ul>
-                </div>
-                {usage.plan === "free" ? (
-                  <button
-                    type="button"
-                    className="dash-btn-secondary"
-                    disabled
-                    style={{ opacity: 0.7, cursor: "default" }}
-                  >
-                    Current Plan
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="dash-btn-secondary"
-                    disabled
-                  >
-                    Downgrade
-                  </button>
-                )}
-              </div>
+            {(() => {
+              const freePlan = plans.find((p) => p.id === "free");
+              const proPlan = plans.find((p) => p.id === "pro");
 
-              {/* Pro Plan */}
-              <div className={`dash-plan-card${usage.plan !== "free" ? " featured" : " featured"}`}>
-                <div>
-                  <div className="dash-plan-badge">Recommended · High Speed</div>
-                  <h4 className="dash-plan-title">Pro Plan</h4>
-                  <div className="dash-plan-price">
-                    ₹499 <span>/ month</span>
+              const freeMaxBytes = freePlan?.max_file_bytes || (usage.plan === "free" ? usage.max_file_bytes : 52428800);
+              const proMaxBytes = proPlan?.max_file_bytes || 1073741824;
+
+              return (
+                <div className="dash-plans-grid">
+                  {/* Free Plan */}
+                  <div className={`dash-plan-card${!isPro ? " featured" : ""}`}>
+                    <div>
+                      <div className="dash-plan-badge">Standard</div>
+                      <h4 className="dash-plan-title">{freePlan?.name || "Free"} Plan</h4>
+                      <div className="dash-plan-price">
+                        {freePlan?.price_display || "Free"} <span>/ forever</span>
+                      </div>
+                      <ul className="dash-plan-features">
+                        <li><span className="dash-check">✓</span> 1 concurrent active link</li>
+                        <li><span className="dash-check">✓</span> {formatBytes(freeMaxBytes)} max payload size</li>
+                        <li><span className="dash-check">✓</span> {freePlan?.upload_limit_24h ?? 5} uploads per 24 hours</li>
+                        <li><span className="dash-check">✓</span> {Math.round((freePlan?.link_ttl_seconds || 86400) / 3600)}h expiration window</li>
+                        <li><span className="dash-check">✓</span> End-to-end encrypted single-use dispatch</li>
+                      </ul>
+                    </div>
+                    {!isPro ? (
+                      <button
+                        type="button"
+                        className="dash-btn-secondary"
+                        disabled
+                        style={{ opacity: 0.7, cursor: "default" }}
+                      >
+                        Current Plan
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="dash-btn-secondary"
+                        disabled
+                        style={{ opacity: 0.6 }}
+                      >
+                        Base Tier
+                      </button>
+                    )}
                   </div>
-                  <ul className="dash-plan-features">
-                    <li><span className="dash-check">✓</span> <strong>10 concurrent active links</strong></li>
-                    <li><span className="dash-check">✓</span> <strong>2 GB max payload (100x larger)</strong></li>
-                    <li><span className="dash-check">✓</span> Extended 30-day retention</li>
-                    <li><span className="dash-check">✓</span> Unlimited uploads per window</li>
-                    <li><span className="dash-check">✓</span> 310 Anycast Edge PoPs with priority QoS</li>
-                    <li><span className="dash-check">✓</span> Passphrase protection & instant revoke</li>
-                  </ul>
+
+                  {/* Pro Plan */}
+                  <div className={`dash-plan-card${isPro ? " featured" : " featured"}`}>
+                    <div>
+                      <div className="dash-plan-badge">Recommended · High Speed</div>
+                      <h4 className="dash-plan-title">{proPlan?.name || "Pro"} Plan</h4>
+                      <div className="dash-plan-price">
+                        {proPlan?.price_display || "₹499/mo ($9.99)"}
+                      </div>
+                      <ul className="dash-plan-features">
+                        <li><span className="dash-check">✓</span> <strong>3 concurrent active links</strong></li>
+                        <li><span className="dash-check">✓</span> <strong>{formatBytes(proMaxBytes)} max payload capacity</strong></li>
+                        <li><span className="dash-check">✓</span> {Math.round((proPlan?.link_ttl_seconds || 604800) / 86400)} days retention</li>
+                        <li><span className="dash-check">✓</span> Unlimited uploads per rolling 24h</li>
+                        <li><span className="dash-check">✓</span> 310 Anycast Edge PoPs with priority QoS</li>
+                        <li><span className="dash-check">✓</span> Passphrase protection & instant revoke</li>
+                      </ul>
+                    </div>
+                    {isPro ? (
+                      <button
+                        type="button"
+                        className="dash-btn-secondary"
+                        disabled
+                        style={{ width: "100%", justifyContent: "center", cursor: "default", opacity: 0.8 }}
+                      >
+                        Current Active Plan ✓
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="dash-btn-primary"
+                        onClick={handleUpgrade}
+                        disabled={isUpgrading}
+                        style={{ width: "100%", justifyContent: "center" }}
+                      >
+                        {isUpgrading ? "Opening Checkout…" : "Upgrade to Pro ⚡"}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  className="dash-btn-primary"
-                  onClick={handleUpgrade}
-                  disabled={isUpgrading}
-                  style={{ width: "100%", justifyContent: "center" }}
-                >
-                  {isUpgrading ? "Opening Checkout…" : "Upgrade to Pro ⚡"}
-                </button>
-              </div>
-            </div>
+              );
+            })()}
 
             <div style={{ textAlign: "right", marginTop: 8 }}>
               <button

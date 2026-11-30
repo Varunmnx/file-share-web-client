@@ -122,16 +122,19 @@ export default function DownloadPage() {
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(res.download_url), 10_000);
     } catch (err: any) {
-      const status = err?.response?.status;
+      const status = err?.status ?? err?.response?.status;
       if (status === 410) {
         setError("This transfer has expired or has already been claimed.");
         setErrorType("expired");
+      } else if (status === 409) {
+        setError("A download is already in progress for this file. Please wait a moment and try again.");
       } else if (status === 403) {
         setError("Password grant expired or invalid. Please re-enter your password.");
         setGrantToken(null);
       } else {
-        setError(err?.response?.data?.error?.message ?? "Download failed. Please try again.");
+        setError(err?.message ?? err?.response?.data?.error?.message ?? "Download failed. Please try again.");
       }
     } finally {
       setDownloading(false);

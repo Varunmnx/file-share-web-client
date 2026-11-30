@@ -1,5 +1,5 @@
 import apiClient from "./client";
-import type { User, Usage } from "../types";
+import type { User, Usage, PlanInfo, PlansResponse } from "../types";
 
 export interface CheckoutSessionResponse {
   session_id: string;
@@ -8,31 +8,18 @@ export interface CheckoutSessionResponse {
 
 export interface SubscriptionResponse {
   user_id: string;
+  plan?: string;
   status: string;
   stripe_subscription_id?: string | null;
   current_period_end?: number | null;
 }
 
-export interface PlanInfo {
-  id: string;
-  name: string;
-  max_file_bytes: number;
-  max_transfers: number;
-  max_storage_bytes: number;
-  transfer_ttl_days: number;
-  price_usd_cents: number;
-  price_inr_paise: number;
-  price_display: string;
-}
-
-export interface PlansResponse {
-  plans: PlanInfo[];
-}
+export type { PlanInfo, PlansResponse };
 
 export interface VerifyPaymentResponse {
   verified: boolean;
   user: User;
-  usage: Usage;
+  usage?: Usage | null;
 }
 
 export async function createCheckoutSession(params?: {

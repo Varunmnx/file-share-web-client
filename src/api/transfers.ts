@@ -7,6 +7,7 @@ import type {
   CreateTransferPayload,
   CreateTransferResponse,
   Transfer,
+  TransferStatus,
 } from "../types";
 
 export interface InitiateUploadResponse {
@@ -124,11 +125,51 @@ export async function fullUpload(
   };
 }
 
+export interface BackendUploadItem {
+  id: string;
+  filename: string;
+  content_type: string;
+  declared_size_bytes: number;
+  actual_size_bytes: number;
+  status: TransferStatus;
+  created_at: number;
+  expires_at?: number | null;
+  consumed_at?: number | null;
+}
+
 export async function listTransfers(): Promise<Transfer[]> {
+  let cachedUrls: Record<string, string> = {};
   try {
-    return JSON.parse(localStorage.getItem("fd_transfers_history") || "[]");
+    cachedUrls = JSON.parse(localStorage.getItem("fd_share_urls") || "{}");
   } catch {
-    return [];
+    cachedUrls = {};
+  }
+
+  try {
+    const { data } = await api.get<{ uploads: BackendUploadItem[] }>("/api/uploads");
+    const transfers: Transfer[] = (data.uploads || []).map((item) => ({
+      id: item.id,
+      filename: item.filename,
+      mime_type: item.content_type || "application/octet-stream",
+      declared_size_bytes: item.declared_size_bytes,
+      actual_size_bytes: item.actual_size_bytes,
+      status: item.status,
+      created_at: item.created_at,
+      expires_at: item.expires_at ?? 0,
+      share_url: cachedUrls[item.id],
+    }));
+
+    try {
+      localStorage.setItem("fd_transfers_history", JSON.stringify(transfers.slice(0, 50)));
+    } catch {}
+
+    return transfers;
+  } catch {
+    try {
+      return JSON.parse(localStorage.getItem("fd_transfers_history") || "[]");
+    } catch {
+      return [];
+    }
   }
 }
 

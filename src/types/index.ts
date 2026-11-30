@@ -11,7 +11,7 @@ export interface AuthTokens {
 export interface User {
   id: string;
   email: string;
-  plan: "free" | "pro" | "admin";
+  plan: "free" | "pro" | "admin" | string;
   created_at: number;
 }
 
@@ -21,15 +21,27 @@ export interface User {
 
 export interface Usage {
   user_id: string;
-  plan: "free" | "pro" | "admin";
+  plan: "free" | "pro" | "admin" | string;
   uploads_in_window: number;
   upload_limit: number | null;           // null = Pro unlimited
   window_secs: number;
   active_links: number;                  // currently live (not consumed/expired)
   max_simultaneous_links: number;        // 1 for free, 3 for pro/admin
   simultaneous_allowed: boolean;         // false for free, true for pro/admin
-  max_file_bytes: number;                // 20MB free, 200MB pro
+  max_file_bytes: number;                // 50MB free, 1GB pro
   uploads_remaining: number | null;      // null for pro
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Subscription
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface Subscription {
+  user_id: string;
+  plan?: string;
+  status: "active" | "inactive" | "past_due" | "canceled" | string;
+  stripe_subscription_id?: string | null;
+  current_period_end?: number | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -83,15 +95,23 @@ export interface UploadUrlResponse {
 // Plans
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface Plan {
+export interface PlanInfo {
   id: string;
   name: string;
-  price_monthly_usd: number;
   max_file_bytes: number;
-  max_storage_bytes: number;
-  max_transfers: number;
-  transfer_ttl_days: number;
+  upload_limit_24h: number | null;
+  link_ttl_seconds: number;
+  single_use_download: boolean;
+  price_usd_cents: number;
+  price_inr_paise: number;
+  price_display: string;
 }
+
+export interface PlansResponse {
+  plans: PlanInfo[];
+}
+
+export type Plan = PlanInfo;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // API Error shape

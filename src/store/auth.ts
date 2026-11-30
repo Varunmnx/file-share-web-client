@@ -7,7 +7,7 @@ interface AuthState {
   loading: boolean;
   initialized: boolean;
   setUser: (user: User | null) => void;
-  fetchMe: () => Promise<void>;
+  fetchMe: () => Promise<User | null>;
   logout: () => Promise<void>;
 }
 
@@ -20,15 +20,17 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   fetchMe: async () => {
     if (!isAuthenticated()) {
-      set({ initialized: true });
-      return;
+      set({ user: null, initialized: true });
+      return null;
     }
     set({ loading: true });
     try {
       const user = await authApi.getMe();
       set({ user, initialized: true });
+      return user;
     } catch {
       set({ user: null, initialized: true });
+      return null;
     } finally {
       set({ loading: false });
     }

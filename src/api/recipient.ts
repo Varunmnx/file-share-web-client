@@ -49,15 +49,45 @@ export async function verifyPassword(
   return "grant_token";
 }
 
-/** Claim one-time download URL. */
+/** Claim one-time download via POST and stream into a local Blob URL. */
 export async function claimAccess(
   token: string,
   _grantToken?: string
 ): Promise<AccessResult> {
-  const downloadUrl = `${API_BASE_URL}/api/files/${token}/download`;
+  const response = await fetch(`${API_BASE_URL}/api/files/${token}/download`, {
+    method: "POST",
+  });
+
+  if (!response.ok) {
+    let message = "Download failed. Please try again.";
+    try {
+      const errJson = await response.json();
+      if (errJson?.error?.message) {
+        message = errJson.error.message;
+      }
+    } catch {
+      // Ignore non-JSON error bodies
+    }
+    const err: Error & { status?: number } = new Error(message);
+    err.status = response.status;
+    throw err;
+  }
+
+  let filename = "";
+  const disposition = response.headers.get("Content-Disposition");
+  if (disposition) {
+    const match = disposition.match(/filename="([^"]+)"/i);
+    if (match?.[1]) {
+      filename = match[1];
+    }
+  }
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+
   return {
-    download_url: downloadUrl,
-    filename: "",
+    download_url: objectUrl,
+    filename,
     expires_at: 0,
   };
 }
