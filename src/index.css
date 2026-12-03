@@ -1317,3 +1317,107 @@ p {
   clip: rect(0, 0, 0, 0);
 }
 
+/* ─── Media preview ──────────────────────────────────────────────────────── */
+.media-preview {
+  margin-top: 16px;
+  border: 1px solid rgba(47, 91, 255, 0.14);
+  border-radius: 14px;
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 8px 24px -12px rgba(10, 20, 80, 0.12);
+}
+
+.media-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  background: #f4f7ff;
+  border-bottom: 1px solid rgba(47, 91, 255, 0.1);
+  font-size: 0.75rem;
+  color: #5b6074;
+}
+
+.media-preview-label {
+  font-weight: 600;
+  color: #161a2b;
+}
+
+.media-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.media-preview-mime {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  color: #2f5bff;
+}
+
+.media-preview-download {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #2f5bff;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.media-preview-download:hover {
+  color: #1a3acc;
+}
+
+.media-preview-body {
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8faff;
+}
+
+.media-preview-img,
+.media-preview-video {
+  display: block;
+  max-width: 100%;
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+.media-preview-audio {
+  width: 100%;
+}
+
+.media-preview-pdf {
+  width: 100%;
+  border: none;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.media-preview-text-wrap {
+  width: 100%;
+  overflow: auto;
+  background: #ffffff;
+  border: 1px solid rgba(47, 91, 255, 0.1);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.media-preview-text {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: #161a2b;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+}
+
+.media-preview-truncated {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: #5b6074;
+}
+

@@ -4,15 +4,29 @@ import { useEffect, useRef, useCallback } from "react";
  * Animated dot grid canvas with morphing circle/square shape.
  * Ported from the DotForge embed specification.
  */
-export default function DotGridCanvas({ className = "" }: { className?: string }) {
+export default function DotGridCanvas({
+  className = "",
+  onReady,
+}: {
+  className?: string;
+  onReady?: () => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number>(0);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) {
+      onReadyRef.current?.();
+      return;
+    }
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) {
+      onReadyRef.current?.();
+      return;
+    }
 
     const fg = [56, 89, 217];
     const bg = [0, 0, 0];
@@ -88,6 +102,7 @@ export default function DotGridCanvas({ className = "" }: { className?: string }
     }
 
     render();
+    onReadyRef.current?.();
   }, []);
 
   useEffect(() => {

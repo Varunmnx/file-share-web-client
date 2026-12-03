@@ -481,15 +481,19 @@ const ART_CONTRAST = 40;
 interface PipelineShaderProps {
   className?: string;
   enableGrain?: boolean;
+  onReady?: () => void;
 }
 
 export default function PipelineShader({
   className = "",
   enableGrain = true,
+  onReady,
 }: PipelineShaderProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number>(0);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     // Generate noise grain overlay
@@ -513,10 +517,16 @@ export default function PipelineShader({
     }
 
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) {
+      onReadyRef.current?.();
+      return;
+    }
 
     const gl = canvas.getContext("webgl", { preserveDrawingBuffer: false, alpha: false });
-    if (!gl) return;
+    if (!gl) {
+      onReadyRef.current?.();
+      return;
+    }
 
     function createShader(type: number, src: string) {
       const s = gl!.createShader(type);
@@ -533,16 +543,23 @@ export default function PipelineShader({
 
     const vs = createShader(gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE);
     const fs = createShader(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE);
-    if (!vs || !fs) return;
+    if (!vs || !fs) {
+      onReadyRef.current?.();
+      return;
+    }
 
     const program = gl.createProgram();
-    if (!program) return;
+    if (!program) {
+      onReadyRef.current?.();
+      return;
+    }
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.linkProgram(program);
 
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       console.error(gl.getProgramInfoLog(program));
+      onReadyRef.current?.();
       return;
     }
     gl.useProgram(program);
@@ -625,8 +642,7 @@ export default function PipelineShader({
 
     let isRunning = true;
 
-    function render(now: number) {
-      if (!isRunning) return;
+    function drawFrame(now: number) {
       const time = now * 0.001;
 
       gl!.uniform2f(uRes, canvas!.width, canvas!.height);
@@ -655,10 +671,17 @@ export default function PipelineShader({
       gl!.uniform1f(uBlendSharp, 0);
 
       gl!.drawArrays(gl!.TRIANGLES, 0, 6);
+    }
 
+    function render(now: number) {
+      if (!isRunning) return;
+      drawFrame(now);
       rafRef.current = requestAnimationFrame(render);
     }
 
+    // Draw the initial frame immediately so no black canvas flashes when revealed
+    drawFrame(performance.now());
+    onReadyRef.current?.();
     rafRef.current = requestAnimationFrame(render);
 
     return () => {

@@ -1,9 +1,10 @@
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { authApi } from "../api";
 import { useAuthStore } from "../store/auth";
 import Alert from "../components/Alert";
 import Spinner from "../components/Spinner";
+import BrandLoader from "../components/BrandLoader";
 import BrandLogo from "../components/BrandLogo";
 
 // Lazy-loaded visual effects
@@ -16,8 +17,14 @@ export default function RegisterPage() {
   const [confirm, setConfirm]   = useState("");
   const [error, setError]       = useState("");
   const [loading, setLoading]   = useState(false);
+  const [shaderReady, setShaderReady] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
   const { fetchMe, user }        = useAuthStore();
   const navigate                 = useNavigate();
+
+  const handleShaderReady = useCallback(() => setShaderReady(true), []);
+  const handleCanvasReady = useCallback(() => setCanvasReady(true), []);
+  const isVisualReady = shaderReady && canvasReady;
 
   useEffect(() => {
     if (user) navigate("/dashboard", { replace: true });
@@ -45,9 +52,11 @@ export default function RegisterPage() {
 
   return (
     <div className="auth-page">
+      {!isVisualReady && <BrandLoader fullScreen message="Loading…" />}
+
       {/* ─── WebGL Pipeline Background Shader ─── */}
       <Suspense fallback={null}>
-        <PipelineShader />
+        <PipelineShader onReady={handleShaderReady} />
       </Suspense>
       <div className="pipeline-ambient-overlay" aria-hidden="true" />
 
@@ -83,7 +92,7 @@ export default function RegisterPage() {
           {/* Left Column: Animated Dot Grid Canvas */}
           <aside className="auth-visual" aria-hidden="true">
             <Suspense fallback={null}>
-              <DotGridCanvas className="auth-canvas" />
+              <DotGridCanvas className="auth-canvas" onReady={handleCanvasReady} />
             </Suspense>
             <div className="auth-visual-overlay" />
             <div className="auth-visual-body">

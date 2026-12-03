@@ -147,17 +147,30 @@ export async function listTransfers(): Promise<Transfer[]> {
 
   try {
     const { data } = await api.get<{ uploads: BackendUploadItem[] }>("/api/uploads");
-    const transfers: Transfer[] = (data.uploads || []).map((item) => ({
-      id: item.id,
-      filename: item.filename,
-      mime_type: item.content_type || "application/octet-stream",
-      declared_size_bytes: item.declared_size_bytes,
-      actual_size_bytes: item.actual_size_bytes,
-      status: item.status,
-      created_at: item.created_at,
-      expires_at: item.expires_at ?? 0,
-      share_url: cachedUrls[item.id],
-    }));
+    const isLocalDev =
+      typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+    const transfers: Transfer[] = (data.uploads || []).map((item) => {
+      let shareUrl = cachedUrls[item.id];
+      if (isLocalDev && shareUrl?.startsWith("https://file-share-web-client-two.vercel.app/f/")) {
+        shareUrl = shareUrl.replace(
+          "https://file-share-web-client-two.vercel.app",
+          window.location.origin
+        );
+      }
+      return {
+        id: item.id,
+        filename: item.filename,
+        mime_type: item.content_type || "application/octet-stream",
+        declared_size_bytes: item.declared_size_bytes,
+        actual_size_bytes: item.actual_size_bytes,
+        status: item.status,
+        created_at: item.created_at,
+        expires_at: item.expires_at ?? 0,
+        share_url: shareUrl,
+      };
+    });
 
     try {
       localStorage.setItem("fd_transfers_history", JSON.stringify(transfers.slice(0, 50)));

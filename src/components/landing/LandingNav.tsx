@@ -29,12 +29,12 @@ export default function LandingNav() {
 
   return (
     <nav className={`lp-nav${isStuck ? " lp-nav--stuck" : ""}`} aria-label="Main navigation">
-      <a className="lp-brand" href="#">
+      <Link className="lp-brand" to="/">
         <span className="lp-logo" aria-hidden="true">
           <BrandLogo size={36} />
         </span>
         T Share
-      </a>
+      </Link>
       <Link className="lp-signin" to="/login">
         Sign in
       </Link>

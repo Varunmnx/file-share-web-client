@@ -16,6 +16,8 @@ export interface TransferInfo {
 
 export interface AccessResult {
   download_url: string;
+  blob: Blob;
+  mime_type: string;
   filename: string;
   expires_at: number;
 }
@@ -83,10 +85,16 @@ export async function claimAccess(
   }
 
   const blob = await response.blob();
+  const mimeType =
+    blob.type ||
+    response.headers.get("Content-Type")?.split(";")[0].trim() ||
+    "application/octet-stream";
   const objectUrl = URL.createObjectURL(blob);
 
   return {
     download_url: objectUrl,
+    blob,
+    mime_type: mimeType,
     filename,
     expires_at: 0,
   };

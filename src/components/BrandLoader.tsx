@@ -30,7 +30,7 @@ export default function BrandLoader({
         role="status"
         aria-label={message || "Loading"}
       >
-        <BrandLogo size={size} />
+        <BrandLogo size={size} loading="eager" />
         <span className="brand-loader-ring" aria-hidden="true" />
       </span>
       {message && <p className="brand-loader-text">{message}</p>}

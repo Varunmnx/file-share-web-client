@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -9,9 +9,44 @@
     <link rel="apple-touch-icon" href="/Quantuver%20Icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+    <style>
+      @keyframes brand-boot-spin { to { transform: rotate(360deg); } }
+      @keyframes brand-boot-pulse { from { opacity: 0.55; } to { opacity: 1; } }
+      html, body { margin: 0; background: #000000; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div
+        role="status"
+        aria-live="polite"
+        style="position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:#000000;font-family:'Inter',system-ui,sans-serif;"
+      >
+        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;">
+          <span
+            role="status"
+            aria-label="Loading T Share…"
+            style="position:relative;display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;line-height:0;"
+          >
+            <img
+              src="/Quantuver%20Icon.png"
+              alt=""
+              width="48"
+              height="48"
+              draggable="false"
+              style="width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 2px 8px rgba(56,89,217,0.35));"
+            />
+            <span
+              aria-hidden="true"
+              style="position:absolute;right:-4px;bottom:-4px;width:44%;height:44%;box-sizing:border-box;border-radius:50%;border:2px solid rgba(255,255,255,0.25);border-top-color:#3859d9;border-right-color:#5b79ff;background:#090d1f;box-shadow:0 0 10px rgba(56,89,217,0.5);animation:brand-boot-spin 0.75s linear infinite;"
+            ></span>
+          </span>
+          <p style="margin:0;font-size:0.88rem;font-weight:500;color:rgba(255,255,255,0.75);letter-spacing:-0.01em;animation:brand-boot-pulse 1.8s ease-in-out infinite alternate;">
+            Loading T Share…
+          </p>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

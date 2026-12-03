@@ -11,6 +11,7 @@ import {
 import type { Transfer, Usage, TransferStatus, PlanInfo } from "../types";
 import type { SubscriptionResponse } from "../api/billing";
 import BrandLogo from "../components/BrandLogo";
+import MediaPreview from "../components/MediaPreview";
 import "./DashboardPage.css";
 
 function formatBytes(bytes?: number | null): string {
@@ -115,7 +116,11 @@ export default function DashboardPage() {
   const [isUploading, setIsUploading] = useState(false);
   const [password, setPassword] = useState("");
   const [ttl, setTtl] = useState("30");
-  const [lastUploaded, setLastUploaded] = useState<{ name: string; shareUrl: string } | null>(null);
+  const [lastUploaded, setLastUploaded] = useState<{
+    name: string;
+    shareUrl: string;
+    file?: File;
+  } | null>(null);
   const [showUploadZone, setShowUploadZone] = useState(false);
 
   // ── Load API Data ────────────────────────────────────────────────────────
@@ -141,7 +146,7 @@ export default function DashboardPage() {
         }),
       ]);
 
-      if (ts) setTransfers(ts);
+      if (ts) setTransfers(ts.filter((t) => t.status !== "DELETED"));
       if (u) setUsage(u);
       if (sub) setSubscription(sub);
       if (plansResp?.plans && plansResp.plans.length > 0) setPlans(plansResp.plans);
@@ -154,12 +159,33 @@ export default function DashboardPage() {
     }
   }, [navigate, setUser]);
 
+  const userId = user?.id;
+
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       navigate("/login");
       return;
     }
     loadData();
+
+    // Refresh transfers and usage when returning to this tab after viewing a shared link
+    let lastFocusRefresh = 0;
+    const refreshOnReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastFocusRefresh < 3000) return;
+      lastFocusRefresh = now;
+      Promise.all([
+        transfersApi.listTransfers().catch(() => null),
+        usageApi.getUsage().catch(() => null),
+      ]).then(([ts, u]) => {
+        if (ts) setTransfers(ts.filter((t) => t.status !== "DELETED"));
+        if (u) setUsage(u);
+      });
+    };
+
+    window.addEventListener("focus", refreshOnReturn);
+    document.addEventListener("visibilitychange", refreshOnReturn);
 
     // Check payment confirmation callbacks
     const params = new URLSearchParams(window.location.search);
@@ -189,7 +215,12 @@ export default function DashboardPage() {
           window.history.replaceState({}, document.title, window.location.pathname);
         });
     }
-  }, [user, navigate, loadData, setUser]);
+
+    return () => {
+      window.removeEventListener("focus", refreshOnReturn);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+    };
+  }, [userId, navigate, loadData, setUser]);
 
   // Derive real active plan & membership from Rust backend
   const activePlan = (
@@ -201,10 +232,47 @@ export default function DashboardPage() {
   const isPro = activePlan === "pro" || activePlan === "admin";
   const isSubActive = subscription?.status === "active" || isPro;
 
+  // Derive consistent plan limits so Pro/Free limits never stay stuck at DEFAULT_USAGE
+  const freePlan = plans.find((p) => p.id === "free");
+  const proPlan = plans.find((p) => p.id === "pro");
+  const freeMaxBytes = freePlan?.max_file_bytes || 52428800; // 50 MiB
+  const proMaxBytes = proPlan?.max_file_bytes || 1073741824; // 1 GiB
+
+  const usageMatchesPlan =
+    Boolean(usage.user_id) && usage.plan.toLowerCase() === activePlan;
+
+  const effectiveMaxFileBytes = usageMatchesPlan
+    ? usage.max_file_bytes
+    : isPro
+      ? proMaxBytes
+      : freeMaxBytes;
+
+  const effectiveMaxSimultaneousLinks = usageMatchesPlan
+    ? usage.max_simultaneous_links
+    : isPro
+      ? 3
+      : 1;
+
+  const effectiveSimultaneousAllowed = usageMatchesPlan
+    ? usage.simultaneous_allowed
+    : isPro;
+
+  const effectiveUploadLimit = usageMatchesPlan
+    ? usage.upload_limit
+    : isPro
+      ? null
+      : (freePlan?.upload_limit_24h ?? 5);
+
+  const effectiveUploadsRemaining = usageMatchesPlan
+    ? usage.uploads_remaining
+    : effectiveUploadLimit === null
+      ? null
+      : Math.max(0, effectiveUploadLimit - usage.uploads_in_window);
+
   // ── Handle Real Upload with Fallback ────────────────────────────────────
   const handleUpload = async (file: File) => {
-    if (file.size > usage.max_file_bytes) {
-      setUploadError(`File too large. Maximum size is ${formatBytes(usage.max_file_bytes)}.`);
+    if (file.size > effectiveMaxFileBytes) {
+      setUploadError(`File too large. Maximum size is ${formatBytes(effectiveMaxFileBytes)}.`);
       return;
     }
 
@@ -221,10 +289,11 @@ export default function DashboardPage() {
       );
 
       setTransfers((prev) => [res.transfer, ...prev.filter((t) => t.id !== res.transfer.id)]);
-      setLastUploaded({ name: file.name, shareUrl: res.share_url });
+      setLastUploaded({ name: file.name, shareUrl: res.share_url, file });
       setPassword("");
       setProgress(100);
       setTimeout(() => setProgress(null), 1000);
+      usageApi.getUsage().then((u) => u && setUsage(u)).catch(() => {});
     } catch (err: any) {
       console.warn("Real API upload failed, attempting local fallback:", err);
       const serverMsg = err?.response?.data?.error?.message;
@@ -248,7 +317,7 @@ export default function DashboardPage() {
         };
 
         setTransfers((prev) => [fallbackTransfer, ...prev]);
-        setLastUploaded({ name: file.name, shareUrl: fallbackUrl });
+        setLastUploaded({ name: file.name, shareUrl: fallbackUrl, file });
         setPassword("");
         setProgress(100);
         setTimeout(() => setProgress(null), 1000);
@@ -275,6 +344,7 @@ export default function DashboardPage() {
     if (!confirm("Revoke this transfer? The link will cease resolving immediately.")) return;
     try {
       await transfersApi.deleteTransfer(id);
+      usageApi.getUsage().then((u) => u && setUsage(u)).catch(() => {});
     } catch (err) {
       console.warn("Delete transfer API error:", err);
     }
@@ -331,6 +401,12 @@ export default function DashboardPage() {
     (acc, t) => acc + (t.actual_size_bytes ?? t.declared_size_bytes),
     0
   );
+
+  const activeBytesUsed = transfers
+    .filter((t) => t.status === "READY" || t.status === "CREATING" || t.status === "PROCESSING")
+    .reduce((acc, t) => acc + (t.actual_size_bytes ?? t.declared_size_bytes), 0);
+
+  const effectiveStorageLimit = effectiveMaxFileBytes * Math.max(1, effectiveMaxSimultaneousLinks);
 
   return (
     <div className="dash-shell">
@@ -429,15 +505,32 @@ export default function DashboardPage() {
                 style={{
                   width: `${Math.min(
                     100,
-                    ((usage.active_links || transfers.length) / Math.max(1, usage.max_simultaneous_links)) * 100
+                    (usage.active_links / Math.max(1, effectiveMaxSimultaneousLinks)) * 100
                   )}%`,
                 }}
               />
             </div>
 
             <div className="dash-quota-labels">
-              <span>{usage.active_links} / {usage.max_simultaneous_links} active links</span>
-              <span>{formatBytes(totalBytesUsed)}</span>
+              <span>Active links</span>
+              <span>{usage.active_links} / {effectiveMaxSimultaneousLinks}</span>
+            </div>
+
+            <div className="dash-quota-bar-track">
+              <div
+                className="dash-quota-bar-fill"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    (activeBytesUsed / Math.max(1, effectiveStorageLimit)) * 100
+                  )}%`,
+                }}
+              />
+            </div>
+
+            <div className="dash-quota-labels">
+              <span>{formatBytes(activeBytesUsed)} / {formatBytes(effectiveStorageLimit)}</span>
+              <span>{formatBytes(effectiveMaxFileBytes)}/file</span>
             </div>
 
             {/* Option to Upgrade Plan - only show if not already pro */}
@@ -638,27 +731,27 @@ export default function DashboardPage() {
               <div className="dash-summary-row">
                 <div className="dash-summary-cell">
                   <div className="dash-summary-label">Active Links Quota</div>
-                  <div className="dash-summary-value">{usage.active_links} / {usage.max_simultaneous_links}</div>
+                  <div className="dash-summary-value">{usage.active_links} / {effectiveMaxSimultaneousLinks}</div>
                   <div className="dash-summary-sub">
-                    {usage.simultaneous_allowed ? "Simultaneous tunneling active" : "Single dispatch mode"}
+                    {effectiveSimultaneousAllowed ? "Simultaneous tunneling active" : "Single dispatch mode"}
                   </div>
                 </div>
 
                 <div className="dash-summary-cell">
                   <div className="dash-summary-label">Window Dispatches</div>
                   <div className="dash-summary-value">
-                    {usage.uploads_in_window} {usage.upload_limit ? `/ ${usage.upload_limit}` : "dispatches"}
+                    {usage.uploads_in_window} {effectiveUploadLimit ? `/ ${effectiveUploadLimit}` : "dispatches"}
                   </div>
                   <div className="dash-summary-sub">
-                    {usage.uploads_remaining !== null
-                      ? `${usage.uploads_remaining} remaining (${Math.round(usage.window_secs / 3600)}h window)`
+                    {effectiveUploadsRemaining !== null
+                      ? `${effectiveUploadsRemaining} remaining (${Math.round(usage.window_secs / 3600)}h window)`
                       : `Unlimited tier (${Math.round(usage.window_secs / 3600)}h rolling window)`}
                   </div>
                 </div>
 
                 <div className="dash-summary-cell">
                   <div className="dash-summary-label">Max File Size</div>
-                  <div className="dash-summary-value">{formatBytes(usage.max_file_bytes)}</div>
+                  <div className="dash-summary-value">{formatBytes(effectiveMaxFileBytes)}</div>
                   <div className="dash-summary-sub">Per-transfer payload ceiling</div>
                 </div>
 
@@ -697,7 +790,7 @@ export default function DashboardPage() {
                       {isUploading ? "Uploading file to storage…" : "Drop files to initiate encrypted dispatch"}
                     </div>
                     <div className="dash-dropzone-sub">
-                      Supports archives, media, and raw binaries up to {formatBytes(usage.max_file_bytes)}
+                      Supports archives, media, and raw binaries up to {formatBytes(effectiveMaxFileBytes)}
                     </div>
                   </div>
 
@@ -749,16 +842,26 @@ export default function DashboardPage() {
                   </div>
 
                   {lastUploaded && (
-                    <div className="dash-link-callout">
-                      <span className="dash-link-text">{lastUploaded.shareUrl}</span>
-                      <button
-                        type="button"
-                        className="dash-btn-action-primary"
-                        onClick={() => copyLink("last", lastUploaded.shareUrl)}
-                      >
-                        {copiedId === "last" ? "Copied" : "Copy Link"}
-                      </button>
-                    </div>
+                    <>
+                      <div className="dash-link-callout">
+                        <span className="dash-link-text">{lastUploaded.shareUrl}</span>
+                        <button
+                          type="button"
+                          className="dash-btn-action-primary"
+                          onClick={() => copyLink("last", lastUploaded.shareUrl)}
+                        >
+                          {copiedId === "last" ? "Copied" : "Copy Link"}
+                        </button>
+                      </div>
+                      {lastUploaded.file && (
+                        <MediaPreview
+                          blob={lastUploaded.file}
+                          filename={lastUploaded.name}
+                          mimeType={lastUploaded.file.type}
+                          maxHeight={260}
+                        />
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -994,7 +1097,7 @@ export default function DashboardPage() {
                       Concurrent Active Links
                     </div>
                     <div style={{ fontFamily: "var(--dash-mono)", fontWeight: 600 }}>
-                      {usage.active_links} / {usage.max_simultaneous_links}
+                      {usage.active_links} / {effectiveMaxSimultaneousLinks}
                     </div>
                   </div>
 
@@ -1003,7 +1106,7 @@ export default function DashboardPage() {
                       Uploads in Window
                     </div>
                     <div style={{ fontFamily: "var(--dash-mono)", fontWeight: 600 }}>
-                      {usage.uploads_in_window} / {usage.upload_limit ?? "Unlimited"}
+                      {usage.uploads_in_window} / {effectiveUploadLimit ?? "Unlimited"}
                     </div>
                   </div>
 
@@ -1012,7 +1115,7 @@ export default function DashboardPage() {
                       Uploads Remaining
                     </div>
                     <div style={{ fontFamily: "var(--dash-mono)", fontWeight: 600 }}>
-                      {usage.uploads_remaining !== null ? usage.uploads_remaining : "Unlimited"}
+                      {effectiveUploadsRemaining !== null ? effectiveUploadsRemaining : "Unlimited"}
                     </div>
                   </div>
 
@@ -1021,7 +1124,7 @@ export default function DashboardPage() {
                       Max Transfer Size
                     </div>
                     <div style={{ fontFamily: "var(--dash-mono)", fontWeight: 600 }}>
-                      {formatBytes(usage.max_file_bytes)}
+                      {formatBytes(effectiveMaxFileBytes)}
                     </div>
                   </div>
 
@@ -1039,7 +1142,7 @@ export default function DashboardPage() {
                       Simultaneous Tunneling
                     </div>
                     <div>
-                      {usage.simultaneous_allowed ? (
+                      {effectiveSimultaneousAllowed ? (
                         <span className="dash-tag dash-tag-active">Enabled</span>
                       ) : (
                         <span className="dash-tag">Single Tunnel Only</span>
@@ -1055,7 +1158,7 @@ export default function DashboardPage() {
                   <div style={{ flex: 1 }}>
                     <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>Subscription & Plan Management</h2>
                     <div style={{ color: "var(--dash-ink-muted)", fontSize: 12, marginBottom: 16 }}>
-                      You are currently on the <strong>{activePlan.toUpperCase()}</strong> tier with {usage.max_simultaneous_links} concurrent tunnel limit and {formatBytes(usage.max_file_bytes)} max payload capacity.
+                      You are currently on the <strong>{activePlan.toUpperCase()}</strong> tier with {effectiveMaxSimultaneousLinks} concurrent tunnel limit and {formatBytes(effectiveMaxFileBytes)} max payload capacity.
                     </div>
 
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, fontSize: 12 }}>
@@ -1127,12 +1230,6 @@ export default function DashboardPage() {
             </div>
 
             {(() => {
-              const freePlan = plans.find((p) => p.id === "free");
-              const proPlan = plans.find((p) => p.id === "pro");
-
-              const freeMaxBytes = freePlan?.max_file_bytes || (usage.plan === "free" ? usage.max_file_bytes : 52428800);
-              const proMaxBytes = proPlan?.max_file_bytes || 1073741824;
-
               return (
                 <div className="dash-plans-grid">
                   {/* Free Plan */}

@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { recipientApi } from "../api";
 import type { TransferInfo } from "../api/recipient";
-import Navbar from "../components/Navbar";
-import Spinner, { BrandLoader } from "../components/Spinner";
-import Alert from "../components/Alert";
+import { LandingNav } from "../components/landing";
+import { BrandLoader } from "../components/Spinner";
+import MediaPreview, { isPreviewableMedia } from "../components/MediaPreview";
+import "./LandingPage.css";
+import "./DownloadPage.css";
 
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes === 0) return "Unknown size";
@@ -15,6 +17,7 @@ function formatBytes(bytes?: number): string {
 }
 
 function formatDate(ts: number): string {
+  if (!ts) return "—";
   return new Date(ts * 1000).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
@@ -24,13 +27,11 @@ function formatDate(ts: number): string {
   });
 }
 
-function getFileIcon(mime: string): string {
-  if (mime.startsWith("image/")) return "🖼️";
-  if (mime.startsWith("video/")) return "🎬";
-  if (mime.startsWith("audio/")) return "🎵";
-  if (mime.includes("pdf")) return "📄";
-  if (mime.includes("zip") || mime.includes("compressed")) return "📦";
-  return "📁";
+interface ClaimedFile {
+  objectUrl: string;
+  blob: Blob;
+  filename: string;
+  mimeType: string;
 }
 
 export default function DownloadPage() {
@@ -46,9 +47,64 @@ export default function DownloadPage() {
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState("");
 
-  // Download state
-  const [downloading, setDownloading] = useState(false);
-  const [downloadSuccess, setDownloadSuccess] = useState(false);
+  // Media / Download state
+  const [loadingMedia, setLoadingMedia] = useState(false);
+  const [claimed, setClaimed] = useState<ClaimedFile | null>(null);
+  const [binaryDownloaded, setBinaryDownloaded] = useState(false);
+  const autoClaimedTokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (claimed?.objectUrl) {
+        URL.revokeObjectURL(claimed.objectUrl);
+      }
+    };
+  }, [claimed?.objectUrl]);
+
+  const triggerBrowserDownload = (url: string, filename: string) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const fetchClaimedMedia = async (
+    shareToken: string,
+    meta: TransferInfo,
+    grant?: string
+  ): Promise<ClaimedFile | null> => {
+    setLoadingMedia(true);
+    setError("");
+    try {
+      const res = await recipientApi.claimAccess(shareToken, grant);
+      const result: ClaimedFile = {
+        objectUrl: res.download_url,
+        blob: res.blob,
+        filename: res.filename || meta.filename || "file",
+        mimeType: res.mime_type || meta.mime_type || "application/octet-stream",
+      };
+      setClaimed(result);
+      return result;
+    } catch (err: any) {
+      const status = err?.status ?? err?.response?.status;
+      if (status === 410) {
+        setError("This transfer has expired or has already been viewed (one-time link).");
+        setErrorType("expired");
+      } else if (status === 409) {
+        setError("This file is currently being loaded by another request. Please wait a moment.");
+      } else if (status === 403) {
+        setError("Password grant expired or invalid. Please re-enter your password.");
+        setGrantToken(null);
+      } else {
+        setError(err?.message ?? err?.response?.data?.error?.message ?? "Unable to load media.");
+      }
+      return null;
+    } finally {
+      setLoadingMedia(false);
+    }
+  };
 
   useEffect(() => {
     if (!token) {
@@ -58,17 +114,34 @@ export default function DownloadPage() {
       return;
     }
 
-    const loadInfo = async () => {
+    let cancelled = false;
+    setClaimed(null);
+    setBinaryDownloaded(false);
+
+    const loadInfoAndPreview = async () => {
       setLoading(true);
       setError("");
       setErrorType(null);
       try {
         const data = await recipientApi.getTransferInfo(token);
+        if (cancelled) return;
         setInfo(data);
+        setLoading(false);
+
+        // Auto-load previewable media by default with no buttons
+        if (
+          !data.has_password &&
+          isPreviewableMedia(data.mime_type, data.filename) &&
+          autoClaimedTokenRef.current !== token
+        ) {
+          autoClaimedTokenRef.current = token;
+          await fetchClaimedMedia(token, data);
+        }
       } catch (err: any) {
+        if (cancelled) return;
         const status = err?.response?.status;
         if (status === 410) {
-          setError("This transfer has expired or has already been downloaded (one-time link).");
+          setError("This transfer has expired or has already been viewed (one-time link).");
           setErrorType("expired");
         } else if (status === 404) {
           setError("Transfer not found. The link may be incorrect or has been deleted.");
@@ -77,22 +150,27 @@ export default function DownloadPage() {
           setError(err?.response?.data?.error?.message ?? "Unable to load transfer info.");
           setErrorType("general");
         }
-      } finally {
         setLoading(false);
       }
     };
 
-    loadInfo();
+    loadInfoAndPreview();
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !password) return;
+    if (!token || !password || !info) return;
     setUnlocking(true);
     setUnlockError("");
     try {
       const grant = await recipientApi.verifyPassword(token, password);
       setGrantToken(grant);
+      if (isPreviewableMedia(info.mime_type, info.filename)) {
+        await fetchClaimedMedia(token, info, grant);
+      }
     } catch (err: any) {
       const status = err?.response?.status;
       if (status === 403) {
@@ -107,154 +185,113 @@ export default function DownloadPage() {
     }
   };
 
-  const handleDownload = async () => {
-    if (!token) return;
-    setDownloading(true);
-    setError("");
-    try {
-      const res = await recipientApi.claimAccess(token, grantToken || undefined);
-      setDownloadSuccess(true);
-
-      // Trigger browser download via invisible link
-      const a = document.createElement("a");
-      a.href = res.download_url;
-      a.download = res.filename || info?.filename || "file";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(res.download_url), 10_000);
-    } catch (err: any) {
-      const status = err?.status ?? err?.response?.status;
-      if (status === 410) {
-        setError("This transfer has expired or has already been claimed.");
-        setErrorType("expired");
-      } else if (status === 409) {
-        setError("A download is already in progress for this file. Please wait a moment and try again.");
-      } else if (status === 403) {
-        setError("Password grant expired or invalid. Please re-enter your password.");
-        setGrantToken(null);
-      } else {
-        setError(err?.message ?? err?.response?.data?.error?.message ?? "Download failed. Please try again.");
-      }
-    } finally {
-      setDownloading(false);
+  const handleBinaryDownload = async () => {
+    if (!token || !info) return;
+    const result = await fetchClaimedMedia(token, info, grantToken || undefined);
+    if (result) {
+      triggerBrowserDownload(result.objectUrl, result.filename);
+      setBinaryDownloaded(true);
     }
   };
 
+  const previewable = info ? isPreviewableMedia(info.mime_type, info.filename) : false;
+
   return (
-    <div className="app-shell">
-      <Navbar />
-      <main className="page-wrapper" style={{ maxWidth: 640, margin: "40px auto 80px", padding: "0 20px" }}>
+    <div className="sl-root">
+      <div className="sl-glow" aria-hidden="true" />
+      <div className="sl-dots" aria-hidden="true" />
+
+      <LandingNav />
+
+      <main className="sl-main">
         {loading ? (
-          <div className="card" style={{ textAlign: "center", padding: "64px 24px" }}>
-            <BrandLoader size={44} message="Loading secure transfer…" />
+          <div style={{ padding: "48px 0" }}>
+            <BrandLoader size={48} message="Loading shared file…" />
           </div>
         ) : errorType ? (
-          <div className="card" style={{ textAlign: "center", padding: "48px 24px" }}>
-            <div style={{ fontSize: "3.5rem", marginBottom: 16 }}>
-              {errorType === "expired" ? "⌛" : "🔍"}
+          <div className="sl-card sl-card--centered">
+            <div className="sl-header">
+              <h1 className="sl-title">
+                {errorType === "expired" ? "Transfer Unavailable" : "Transfer Not Found"}
+              </h1>
+              <p className="sl-desc">{error}</p>
             </div>
-            <h2 style={{ marginBottom: 12 }}>
-              {errorType === "expired" ? "Transfer Unavailable" : "Transfer Not Found"}
-            </h2>
-            <p className="text-secondary" style={{ marginBottom: 28 }}>{error}</p>
-            <Link to="/" className="btn btn-primary" style={{ display: "inline-flex" }}>
-              Send your own files with FileDrop 📤
-            </Link>
+            <div className="sl-actions">
+              <Link to="/" className="lp-btn">
+                Back to T Share
+              </Link>
+            </div>
           </div>
         ) : info ? (
-          <div className="card" style={{ padding: "32px 28px" }}>
-            <div style={{ textAlign: "center", marginBottom: 24 }}>
-              <div style={{ fontSize: "3.5rem", marginBottom: 12 }}>
-                {getFileIcon(info.mime_type)}
-              </div>
-              <h2 style={{ wordBreak: "break-word", marginBottom: 6 }}>
-                {info.filename}
-              </h2>
-              <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap", color: "var(--text-secondary)", fontSize: "0.9rem" }}>
-                <span>💾 {formatBytes(info.size_bytes)}</span>
-                <span>•</span>
-                <span>⏱️ Expires {formatDate(info.expires_at)}</span>
+          <div className="sl-card">
+            <div className="sl-header">
+              <h1 className="sl-title">{info.filename}</h1>
+              <div className="sl-meta">
+                <span>{formatBytes(info.size_bytes)}</span>
+                <span className="sl-meta-dot" aria-hidden="true" />
+                <span>Expires {formatDate(info.expires_at)}</span>
               </div>
             </div>
 
-            {error && <div style={{ marginBottom: 20 }}><Alert type="error">{error}</Alert></div>}
+            {error && <div className="sl-error-box">{error}</div>}
 
-            {downloadSuccess ? (
-              <div style={{ textAlign: "center", padding: "20px 0" }}>
-                <div style={{ fontSize: "2.5rem", marginBottom: 10 }}>🎉</div>
-                <h3 style={{ marginBottom: 6 }}>Download Started!</h3>
-                <p className="text-secondary" style={{ fontSize: "0.9rem", marginBottom: 20 }}>
-                  Your secure one-time download is in progress.
-                </p>
-                <Link to="/" className="btn btn-outline btn-sm">
-                  Try FileDrop to share your files
-                </Link>
-              </div>
-            ) : info.has_password && !grantToken ? (
-              <form onSubmit={handleUnlock} style={{ marginTop: 20 }}>
-                <div style={{ background: "rgba(99,102,241,0.08)", border: "1px solid rgba(99,102,241,0.2)", borderRadius: "var(--radius-md)", padding: "16px", marginBottom: 20 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--accent-hover)", marginBottom: 4 }}>
-                    🔒 Password Protected
-                  </div>
-                  <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", margin: 0 }}>
-                    The sender has protected this transfer. Please enter the password to unlock.
-                  </p>
-                </div>
-
-                {unlockError && <div style={{ marginBottom: 16 }}><Alert type="error">{unlockError}</Alert></div>}
-
-                <div className="form-group">
-                  <label className="form-label" htmlFor="recipient-password">Transfer Password</label>
-                  <input
-                    id="recipient-password"
-                    type="password"
-                    className="form-input"
-                    placeholder="Enter password…"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    autoFocus
-                  />
-                </div>
-
+            {info.has_password && !grantToken ? (
+              <form onSubmit={handleUnlock} className="sl-form">
+                {unlockError && <div className="sl-error-box">{unlockError}</div>}
+                <label className="sl-label" htmlFor="recipient-password">
+                  Transfer Password
+                </label>
+                <input
+                  id="recipient-password"
+                  type="password"
+                  className="sl-input"
+                  placeholder="Enter password to unlock…"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  autoFocus
+                />
                 <button
                   type="submit"
-                  className="btn btn-primary btn-lg"
+                  className="lp-btn"
                   disabled={unlocking || !password}
-                  style={{ width: "100%", justifyContent: "center", marginTop: 16 }}
+                  style={{ justifyContent: "center", padding: "11px 18px" }}
                 >
-                  {unlocking ? <Spinner size={20} /> : "🔓 Unlock File"}
+                  {unlocking ? "Unlocking…" : "Unlock File"}
                 </button>
               </form>
-            ) : (
-              <div style={{ marginTop: 24, textAlign: "center" }}>
-                {info.has_password && grantToken && (
-                  <div style={{ marginBottom: 20 }}>
-                    <Alert type="success">Password verified! Ready to download.</Alert>
-                  </div>
-                )}
-
-                <div style={{ background: "rgba(255,255,255,0.03)", borderRadius: "var(--radius-md)", padding: "16px", marginBottom: 24, fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                  ⚡ <strong>Note:</strong> This is a secure, single-claim transfer link. Once claimed, the link cannot be reused.
+            ) : previewable ? (
+              claimed ? (
+                <MediaPreview
+                  src={claimed.objectUrl}
+                  blob={claimed.blob}
+                  filename={claimed.filename}
+                  mimeType={claimed.mimeType}
+                  maxHeight={520}
+                />
+              ) : loadingMedia ? (
+                <div className="sl-preview-loading">
+                  <BrandLoader size={38} message="Loading preview…" />
                 </div>
-
-                <button
-                  id="btn-claim-download"
-                  className="btn btn-primary btn-lg"
-                  disabled={downloading}
-                  onClick={handleDownload}
-                  style={{ width: "100%", justifyContent: "center" }}
-                >
-                  {downloading ? (
-                    <>
-                      <Spinner size={20} />
-                      <span style={{ marginLeft: 8 }}>Preparing download…</span>
-                    </>
-                  ) : (
-                    "📥 Download File"
-                  )}
-                </button>
+              ) : null
+            ) : (
+              <div className="sl-binary-box">
+                <p className="sl-binary-note">
+                  {binaryDownloaded
+                    ? "Your one-time file download has started."
+                    : "Inline preview is not available for this file type."}
+                </p>
+                {!binaryDownloaded && (
+                  <button
+                    id="btn-claim-download"
+                    type="button"
+                    className="lp-btn"
+                    disabled={loadingMedia}
+                    onClick={handleBinaryDownload}
+                  >
+                    {loadingMedia ? "Preparing download…" : "Download File"}
+                  </button>
+                )}
               </div>
             )}
           </div>
